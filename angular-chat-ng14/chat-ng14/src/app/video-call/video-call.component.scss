@@ -1,0 +1,555 @@
+/* COMPLETE REPLACEMENT — src/app/video-call/video-call.component.scss
+ *
+ * Omegle-style layout:
+ *   Desktop: video on the left, chat sidebar on the right (split-screen)
+ *   Mobile : video full-screen, chat slides up from bottom as a sheet
+ *
+ * The previous version used overlays that bled through the chat panel —
+ * now everything is in a proper CSS grid with solid backgrounds.
+ */
+
+/* ─── Shell ─────────────────────────────────────────────────────────────── */
+
+.video-shell {
+  position:  relative;
+  width:     100%;
+  height:    100vh;
+  background:#0a0a0a;
+  display:   grid;
+  grid-template-columns: 1fr 0;
+  transition: grid-template-columns 0.25s ease;
+  overflow:  hidden;
+}
+
+.video-shell.chat-open {
+  grid-template-columns: 1fr 360px;
+}
+
+/* ─── Video area (left side) ────────────────────────────────────────────── */
+
+.video-area {
+  position:   relative;
+  background: #000;
+  overflow:   hidden;
+  display:    flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.remote-video {
+  width:      100%;
+  height:     100%;
+  object-fit: cover;
+  display:    block;
+  background: #000;
+
+  &.hidden { visibility: hidden; }
+}
+
+/* Local PiP — bottom right of video area */
+.local-pip {
+  position:      absolute;
+  bottom:        96px;
+  right:         20px;
+  width:         180px;
+  height:        135px;
+  object-fit:    cover;
+  border-radius: 12px;
+  border:        2px solid rgba(255,255,255,0.15);
+  background:    #1e293b;
+  z-index:       12;
+  box-shadow:    0 4px 16px rgba(0,0,0,0.5);
+
+  &.hidden { display: none; }
+}
+
+.local-cam-off {
+  position:    absolute;
+  bottom:      96px;
+  right:       20px;
+  width:       180px;
+  height:      135px;
+  display:     flex;
+  align-items: center;
+  justify-content: center;
+  background:  #1e293b;
+  border:      2px solid rgba(255,255,255,0.15);
+  border-radius: 12px;
+  z-index:     12;
+}
+
+/* Partner camera-off — fills video area */
+.remote-cam-off {
+  position: absolute;
+  inset:    0;
+  display:  flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap:       16px;
+  background: linear-gradient(135deg, #1e293b, #0f172a);
+  z-index:   5;
+
+  .cam-off-name {
+    color:       #f1f5f9;
+    font-size:   20px;
+    font-weight: 600;
+    margin:      0;
+  }
+  .cam-off-label {
+    color:     #94a3b8;
+    font-size: 14px;
+    display:   flex;
+    align-items: center;
+    gap:       6px;
+    margin:    0;
+    i { font-size: 18px; }
+  }
+}
+
+.cam-off-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+  font-weight: 700;
+
+  &.large { width: 120px; height: 120px; font-size: 48px; }
+  &.small { width: 64px;  height: 64px;  font-size: 28px; }
+}
+
+/* Partner mic-off badge */
+.remote-mic-off-badge {
+  position: absolute;
+  top:      72px;
+  left:     20px;
+  display:  flex;
+  align-items: center;
+  gap:      6px;
+  padding:  6px 12px;
+  background: rgba(239, 68, 68, 0.95);
+  color:    #fff;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 500;
+  z-index:  11;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  i { font-size: 14px; }
+}
+
+/* Top-left status bar */
+.status-bar {
+  position: absolute;
+  top:      20px;
+  left:     20px;
+  display:  flex;
+  align-items: center;
+  gap:      8px;
+  padding:  8px 14px;
+  background: rgba(0,0,0,0.55);
+  backdrop-filter: blur(8px);
+  border-radius: 20px;
+  color:    #fff;
+  font-size: 13px;
+  font-weight: 500;
+  z-index:  11;
+
+  .live-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 8px #22c55e;
+    animation: pulse 2s infinite;
+  }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.5; }
+}
+
+/* ─── State overlays (waiting/connecting/ended) ────────────────────────── */
+
+.overlay {
+  position: absolute;
+  inset:    0;
+  display:  flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap:       16px;
+  background: rgba(10, 10, 10, 0.92);
+  z-index:   20;
+}
+
+.overlay-title {
+  color:       #f1f5f9;
+  font-size:   18px;
+  font-weight: 500;
+  margin:      0;
+}
+
+.overlay-sub {
+  color:     #94a3b8;
+  font-size: 14px;
+  margin:    0;
+}
+
+.waiting-pulse {
+  width:  72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 3px solid #6366f1;
+  animation: ring 1.4s ease-out infinite;
+  margin-bottom: 8px;
+}
+
+@keyframes ring {
+  0%   { transform: scale(0.8); opacity: 1; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
+.partner-avatar {
+  width:  88px;
+  height: 88px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+  font-size: 36px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.btn-cancel {
+  margin-top: 12px;
+  padding:    10px 24px;
+  border:     none;
+  border-radius: 24px;
+  background: #ef4444;
+  color:      #fff;
+  font-size:  14px;
+  font-weight: 600;
+  cursor:     pointer;
+  transition: background 0.15s;
+
+  &:hover { background: #dc2626; }
+}
+
+/* ─── Controls bar ──────────────────────────────────────────────────────── */
+
+.controls-bar {
+  position: absolute;
+  bottom:   24px;
+  left:     50%;
+  transform: translateX(-50%);
+  display:  flex;
+  gap:      12px;
+  padding:  10px 14px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(12px);
+  border-radius: 40px;
+  z-index:  15;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+}
+
+.ctrl-btn {
+  width:  52px;
+  height: 52px;
+  border: none;
+  border-radius: 50%;
+  background: #334155;
+  color: #fff;
+  font-size: 20px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition: background 0.15s, transform 0.1s;
+
+  &:hover:not(:disabled) {
+    background: #475569;
+    transform: scale(1.05);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  &.off {
+    background: #ef4444;
+    &:hover { background: #dc2626; }
+  }
+
+  &.skip {
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    &:hover { filter: brightness(1.1); }
+  }
+
+  &.danger {
+    background: #ef4444;
+    &:hover { background: #dc2626; }
+  }
+
+  &.chat-toggle.active {
+    background: #6366f1;
+  }
+
+  .unread-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    background: #ef4444;
+    color: #fff;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #0f172a;
+  }
+}
+
+/* ─── Chat sidebar ──────────────────────────────────────────────────────── */
+
+.chat-sidebar {
+  background: #0f172a;
+  border-left: 1px solid #1e293b;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: 360px;
+  /* Hidden by default — .open class shows it */
+  display: none;
+
+  &.open { display: flex; }
+}
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+}
+
+.chat-header-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.chat-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-name {
+  color: #f1f5f9;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.chat-sub {
+  color: #64748b;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.chat-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 20px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+
+  &:hover {
+    background: #334155;
+    color: #f1f5f9;
+  }
+}
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #0a0f1a;
+
+  /* Custom scrollbar */
+  &::-webkit-scrollbar { width: 6px; }
+  &::-webkit-scrollbar-track { background: transparent; }
+  &::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 3px;
+  }
+}
+
+.chat-empty {
+  margin: auto 0;
+  text-align: center;
+  color: #64748b;
+  padding: 20px;
+
+  .empty-icon { font-size: 40px; margin-bottom: 12px; }
+  p { margin: 4px 0; font-size: 13px; color: #94a3b8; }
+  .empty-sub { color: #64748b; font-size: 12px; }
+}
+
+.chat-bubble {
+  max-width: 80%;
+  padding: 9px 13px;
+  border-radius: 16px;
+  font-size: 14px;
+  line-height: 1.4;
+  word-wrap: break-word;
+  word-break: break-word;
+  animation: slide-in 0.2s ease-out;
+
+  &.mine {
+    align-self: flex-end;
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    color: #fff;
+    border-bottom-right-radius: 4px;
+  }
+
+  &.theirs {
+    align-self: flex-start;
+    background: #1e293b;
+    color: #e2e8f0;
+    border-bottom-left-radius: 4px;
+  }
+}
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0);   }
+}
+
+.chat-input-row {
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  background: #1e293b;
+  border-top: 1px solid #334155;
+}
+
+.chat-input {
+  flex: 1;
+  padding: 10px 16px;
+  border: 1px solid #334155;
+  border-radius: 22px;
+  background: #0f172a;
+  color: #f1f5f9;
+  font-size: 14px;
+  outline: none;
+  font-family: inherit;
+  transition: border-color 0.15s;
+
+  &::placeholder { color: #64748b; }
+  &:focus { border-color: #6366f1; }
+}
+
+.chat-send {
+  width: 42px;
+  height: 42px;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  transition: transform 0.1s, filter 0.15s;
+
+  &:hover:not(:disabled) {
+    filter: brightness(1.1);
+    transform: scale(1.05);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+/* ─── MOBILE: chat slides up from bottom as a sheet ─────────────────────── */
+
+@media (max-width: 768px) {
+
+  .video-shell,
+  .video-shell.chat-open {
+    grid-template-columns: 1fr;   /* single column on mobile */
+  }
+
+  .chat-sidebar {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: 65vh;
+    border-left: none;
+    border-top: 1px solid #1e293b;
+    border-radius: 20px 20px 0 0;
+    transform: translateY(100%);
+    transition: transform 0.25s ease;
+    z-index: 30;
+    display: flex !important;   /* always rendered, just translated off-screen */
+
+    &.open {
+      transform: translateY(0);
+    }
+  }
+
+  .local-pip,
+  .local-cam-off {
+    bottom: 96px;
+    right: 12px;
+    width: 110px;
+    height: 150px;
+  }
+
+  .controls-bar {
+    bottom: 16px;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .ctrl-btn {
+    width: 46px;
+    height: 46px;
+    font-size: 18px;
+  }
+}

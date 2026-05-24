@@ -1,0 +1,124 @@
+<div class="chat-shell">
+
+  <!-- Header -->
+  <div class="chat-header">
+    <!-- Add to chat-room.component.html header -->
+    <a routerLink="/video" class="video-btn" title="Start video call">
+      <i class="ti ti-video"></i>
+    </a>
+    <div class="room-info">
+      <span class="room-icon">💬</span>
+      <span class="room-name"># {{ roomId }}</span>
+    </div>
+    <div class="status-badge" [ngClass]="statusClass">
+      <span class="status-dot"></span>
+      <span class="status-text">{{ statusLabel }}</span>
+      <button
+        *ngIf="status === 'ERROR' || status === 'DISCONNECTED'"
+        class="btn-reconnect"
+        (click)="manualReconnect()">
+        Reconnect
+      </button>
+    </div>
+  </div>
+
+  <!-- Online users strip -->
+  <div class="online-strip" *ngIf="onlineUsers.length > 0">
+    <span class="online-dot"></span>
+    <span class="online-label">{{ onlineUsers.length }} online:</span>
+    <div class="online-names">
+      <span class="online-chip" *ngFor="let u of onlineUsers">{{ u }}</span>
+    </div>
+  </div>
+
+  <!-- Message list -->
+  <div class="message-list" #msgList>
+
+    <div *ngIf="historyLoading" class="skeleton-wrap">
+      <div class="skeleton-msg theirs"><div class="sk-bubble"></div></div>
+      <div class="skeleton-msg mine"><div class="sk-bubble"></div></div>
+      <div class="skeleton-msg theirs"><div class="sk-bubble short"></div></div>
+      <div class="skeleton-msg mine"><div class="sk-bubble short"></div></div>
+      <div class="skeleton-msg theirs"><div class="sk-bubble"></div></div>
+    </div>
+
+    <div *ngIf="historyError && !historyLoading" class="history-error">
+      <span>Could not load message history.</span>
+      <button (click)="loadHistory()">Retry</button>
+    </div>
+
+    <div *ngIf="!historyLoading && messages.length === 0 && !historyError" class="empty-state">
+      <span class="empty-icon">👋</span>
+      <p>No messages yet. Say hello!</p>
+    </div>
+
+    <ng-container *ngIf="!historyLoading">
+      <div
+        *ngFor="let msg of messages; trackBy: trackById"
+        class="msg-row"
+        [ngClass]="{
+          'mine':   isMine(msg),
+          'theirs': !isMine(msg) && !isSystem(msg),
+          'system': isSystem(msg)
+        }">
+
+        <div *ngIf="isSystem(msg)" class="system-event">
+          {{ msg.content }}
+        </div>
+
+        <ng-container *ngIf="!isSystem(msg)">
+          <div class="avatar" *ngIf="!isMine(msg)">
+            {{ (msg.senderId || '?')[0].toUpperCase() }}
+          </div>
+          <div class="bubble-wrap">
+            <span class="sender-name" *ngIf="!isMine(msg)">
+              {{ msg.senderId || 'Unknown' }}
+            </span>
+            <div class="bubble">{{ msg.content }}</div>
+            <span class="timestamp">
+              {{ msg.timestamp ? (msg.timestamp | date:'HH:mm') : '' }}
+            </span>
+          </div>
+        </ng-container>
+
+      </div>
+    </ng-container>
+
+  </div>
+
+  <!-- Typing indicator -->
+  <div class="typing-bar" [class.visible]="typingUsers.length > 0">
+    <span class="typing-dots">
+      <span></span><span></span><span></span>
+    </span>
+    <span class="typing-text">{{ typingLabel }}</span>
+  </div>
+
+  <!-- Input bar -->
+  <div class="input-bar">
+    <div class="input-wrap">
+      <textarea
+        #inputField
+        class="input-field"
+        rows="1"
+        placeholder="Message #{{ roomId }}…"
+        [(ngModel)]="inputText"
+        (keydown)="onKeydown($event)"
+        (input)="onTyping(); autoGrow(inputField)"
+        [attr.disabled]="status !== 'CONNECTED' ? true : null">
+      </textarea>
+    </div>
+    <button
+      class="btn-send"
+      (click)="send()"
+      [disabled]="!canSend"
+      title="Send (Enter)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="22" y1="2" x2="11" y2="13"></line>
+        <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+      </svg>
+    </button>
+  </div>
+
+</div>

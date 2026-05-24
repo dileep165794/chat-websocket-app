@@ -1,0 +1,55 @@
+<div class="choose-shell">
+
+  <div class="welcome-bar">
+    <div class="user-pill">
+      <div class="user-avatar">{{ username[0].toUpperCase() }}</div>
+      <span class="user-name">{{ username }}</span>
+    </div>
+    <button class="btn-logout" (click)="logout()" title="Change name">
+      <i class="ti ti-logout" aria-hidden="true"></i>
+      Change name
+    </button>
+  </div>
+
+  <div class="choose-body">
+
+    <h1 class="heading">What do you want to do?</h1>
+    <p class="sub">Pick a mode to get started</p>
+
+    <div class="cards-grid">
+
+      <!-- Chat card -->
+      <button class="mode-card" (click)="goToChat()">
+        <div class="card-icon chat-icon">
+          <i class="ti ti-message-2" aria-hidden="true"></i>
+        </div>
+        <h2 class="card-title">Text Chat</h2>
+        <p class="card-desc">
+          Join the general room and chat with everyone in real time.
+          Typing indicators and online presence included.
+        </p>
+        <span class="card-cta">
+          Open chat <i class="ti ti-arrow-right" aria-hidden="true"></i>
+        </span>
+      </button>
+
+      <!-- Video card -->
+      <button class="mode-card" (click)="goToVideo()">
+        <div class="card-icon video-icon">
+          <i class="ti ti-video" aria-hidden="true"></i>
+        </div>
+        <h2 class="card-title">Video Call</h2>
+        <p class="card-desc">
+          Get matched with a random available person for a live
+          video call. Hit Next to meet someone new.
+        </p>
+        <span class="card-cta">
+          Start video <i class="ti ti-arrow-right" aria-hidden="true"></i>
+        </span>
+      </button>
+
+    </div>
+
+  </div>
+
+</div>

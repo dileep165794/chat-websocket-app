@@ -1,0 +1,133 @@
+<div class="video-shell" [class.chat-open]="chatOpen && state === 'connected'">
+
+  <!-- ─── LEFT/MAIN: Video area ─────────────────────────────────────────── -->
+  <div class="video-area">
+
+    <video #remoteVideo class="remote-video" autoplay playsinline
+           [class.hidden]="state !== 'connected' || !partnerCamOn"></video>
+
+    <video #localVideo class="local-pip" autoplay playsinline muted
+           [class.hidden]="state === 'idle' || state === 'ended' || !camOn"></video>
+
+    <!-- Local camera-off placeholder (in the PiP spot) -->
+    <div class="local-cam-off" *ngIf="(state === 'connecting' || state === 'connected') && !camOn">
+      <div class="cam-off-avatar small">{{ userId[0].toUpperCase() }}</div>
+    </div>
+
+    <!-- Partner camera-off overlay (covers main video area) -->
+    <div class="remote-cam-off" *ngIf="state === 'connected' && !partnerCamOn">
+      <div class="cam-off-avatar large">{{ partnerId[0].toUpperCase() }}</div>
+      <p class="cam-off-name">{{ partnerId }}</p>
+      <p class="cam-off-label"><i class="ti ti-video-off"></i> Camera off</p>
+    </div>
+
+    <!-- Partner mic-off badge -->
+    <div class="remote-mic-off-badge" *ngIf="state === 'connected' && !partnerMicOn">
+      <i class="ti ti-microphone-off"></i> Muted
+    </div>
+
+    <!-- Top-left status bar (timer / stranger label) -->
+    <div class="status-bar" *ngIf="state === 'connected'">
+      <span class="live-dot"></span>
+      <span class="status-text">Stranger · {{ durationLabel }}</span>
+    </div>
+
+    <!-- Waiting -->
+    <div class="overlay" *ngIf="state === 'waiting'">
+      <div class="waiting-pulse"></div>
+      <p class="overlay-title">Looking for someone to chat with…</p>
+      <p class="overlay-sub">{{ queueSize }} {{ queueSize === 1 ? 'stranger' : 'strangers' }} online</p>
+      <button class="btn-cancel" (click)="endCall()">Cancel</button>
+    </div>
+
+    <!-- Connecting -->
+    <div class="overlay" *ngIf="state === 'connecting'">
+      <div class="partner-avatar">{{ partnerId[0].toUpperCase() }}</div>
+      <p class="overlay-title">Connecting…</p>
+      <p class="overlay-sub">{{ partnerId }}</p>
+    </div>
+
+    <!-- Idle / ended -->
+    <div class="overlay" *ngIf="state === 'idle' || state === 'ended'">
+      <p class="overlay-title">{{ state === 'ended' ? 'Conversation ended' : 'Starting camera…' }}</p>
+      <button *ngIf="state === 'ended'" class="btn-cancel" (click)="endCall()">Back to chat</button>
+    </div>
+
+    <!-- Controls bar — overlaid on the video area -->
+    <div class="controls-bar" *ngIf="state !== 'idle' && state !== 'ended'">
+
+      <button class="ctrl-btn" [class.off]="!micOn" (click)="toggleMic()"
+              [title]="micOn ? 'Mute' : 'Unmute'">
+        <i [class]="micOn ? 'ti ti-microphone' : 'ti ti-microphone-off'"></i>
+      </button>
+
+      <button class="ctrl-btn skip" (click)="next()" title="Next stranger"
+              [disabled]="state === 'waiting'">
+        <i class="ti ti-player-skip-forward"></i>
+      </button>
+
+      <button class="ctrl-btn" [class.off]="!camOn" (click)="toggleCam()"
+              [title]="camOn ? 'Hide camera' : 'Show camera'">
+        <i [class]="camOn ? 'ti ti-video' : 'ti ti-video-off'"></i>
+      </button>
+
+      <button class="ctrl-btn chat-toggle" [class.active]="chatOpen"
+              (click)="toggleChat()" title="Chat"
+              [disabled]="state !== 'connected'">
+        <i class="ti ti-message-circle"></i>
+        <span class="unread-badge" *ngIf="unreadCount > 0">{{ unreadCount }}</span>
+      </button>
+
+      <button class="ctrl-btn danger" (click)="endCall()" title="End">
+        <i class="ti ti-phone-off"></i>
+      </button>
+
+    </div>
+
+  </div>
+
+  <!-- ─── RIGHT: Chat sidebar (only when connected) ─────────────────────── -->
+  <aside class="chat-sidebar" *ngIf="state === 'connected'" [class.open]="chatOpen">
+
+    <div class="chat-header">
+      <div class="chat-header-info">
+        <div class="chat-avatar">{{ partnerId[0].toUpperCase() }}</div>
+        <div>
+          <div class="chat-name">Stranger</div>
+          <div class="chat-sub">{{ partnerId }}</div>
+        </div>
+      </div>
+      <button class="chat-close" (click)="toggleChat()" title="Close chat">
+        <i class="ti ti-x"></i>
+      </button>
+    </div>
+
+    <div class="chat-messages" #chatScroll>
+      <div class="chat-empty" *ngIf="chatMessages.length === 0">
+        <div class="empty-icon">💬</div>
+        <p>You're now chatting with a random stranger.</p>
+        <p class="empty-sub">Say hi! Messages disappear when the call ends.</p>
+      </div>
+      <div *ngFor="let msg of chatMessages"
+           class="chat-bubble"
+           [class.mine]="isMine(msg)"
+           [class.theirs]="!isMine(msg)">
+        {{ msg.content }}
+      </div>
+    </div>
+
+    <div class="chat-input-row">
+      <input class="chat-input"
+             type="text"
+             placeholder="Type a message…"
+             [(ngModel)]="chatDraft"
+             (keydown)="onChatKeydown($event)"
+             autocomplete="off" />
+      <button class="chat-send" (click)="sendChat()" [disabled]="!chatDraft.trim()" title="Send">
+        <i class="ti ti-send"></i>
+      </button>
+    </div>
+
+  </aside>
+
+</div>

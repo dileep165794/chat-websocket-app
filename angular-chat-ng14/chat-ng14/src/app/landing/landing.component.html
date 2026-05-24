@@ -1,0 +1,46 @@
+<div class="landing-shell">
+
+  <div class="card">
+
+    <div class="logo">
+      <i class="ti ti-messages" aria-hidden="true"></i>
+    </div>
+
+    <h1 class="title">Welcome</h1>
+    <p class="subtitle">Choose a unique name to get started</p>
+
+    <div class="input-group" [class.error]="!!error">
+      <i class="ti ti-user input-icon" aria-hidden="true"></i>
+      <input
+        type="text"
+        class="name-input"
+        placeholder="e.g. arjun, priya_k, dev99"
+        [(ngModel)]="username"
+        (keydown)="onKeydown($event)"
+        (input)="onInput()"
+        [disabled]="checking"
+        maxlength="20"
+        autofocus>
+    </div>
+
+    <p class="error-msg" *ngIf="error">
+      <i class="ti ti-alert-circle" aria-hidden="true"></i>
+      {{ error }}
+    </p>
+
+    <p class="hint" *ngIf="!error">
+      3–20 characters, letters and numbers only
+    </p>
+
+    <button
+      class="btn-join"
+      (click)="joinChat()"
+      [disabled]="!isValid || checking">
+      <span *ngIf="!checking">Continue</span>
+      <span *ngIf="checking">Checking…</span>
+      <i class="ti ti-arrow-right" *ngIf="!checking" aria-hidden="true"></i>
+    </button>
+
+  </div>
+
+</div>
