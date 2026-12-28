@@ -1,5 +1,6 @@
 import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { Router } from '@angular/router';
+import { ChatService } from '../services/chat.service';
 
 @Component({
   selector:        'app-choose',
@@ -11,7 +12,7 @@ export class ChooseComponent implements OnInit {
 
   username: string = '';
 
-  constructor(private router: Router) {}
+  constructor(private router: Router, private chat: ChatService) {}
 
   ngOnInit(): void {
     const stored = sessionStorage.getItem('chat_userId');
@@ -32,6 +33,7 @@ export class ChooseComponent implements OnInit {
   }
 
   logout(): void {
+    this.chat.reset();   // close the socket opened under the old name
     sessionStorage.removeItem('chat_userId');
     this.router.navigate(['/']);
   }

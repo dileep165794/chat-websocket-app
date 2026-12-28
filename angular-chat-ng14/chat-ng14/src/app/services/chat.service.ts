@@ -1,25 +1,3 @@
-// FIXED FILE — src/app/services/chat.service.ts
-//
-// FIX-M (stuck on CONNECTING after navigation/reload):
-//   Previous bug: disconnect() called client.deactivate() AND set status to
-//   'DISCONNECTED'.  ChatRoomComponent's ngOnDestroy called disconnect() on
-//   every route change — including when the user navigated to the video page.
-//   When the user came back, connect() set status to 'CONNECTING' and called
-//   client.activate() on an already-deactivated Client. STOMP.js leaves a
-//   half-deactivated client in a state where activate() silently does
-//   nothing — onConnect never fires — and status stays on CONNECTING forever.
-//
-//   Fix:
-//     1. disconnect() no longer deactivates the underlying WebSocket. It only
-//        clears the active room subscriptions. The single shared connection
-//        stays alive across route changes.
-//     2. New leaveCurrentRoom() method that components can call on destroy if
-//        they only want to unsubscribe from a room (chat-room uses this).
-//     3. connect() detects the broken-deactivated state and rebuilds the
-//        client from scratch as a safety net.
-//
-//   All previous fixes preserved (FIX-1 sessionStorage userId, FIX-I private chat).
-
 import { Injectable, OnDestroy } from '@angular/core';
 import { Client, IMessage, StompSubscription, IFrame } from '@stomp/stompjs';
 import * as SockJS from 'sockjs-client';
@@ -27,8 +5,6 @@ import {
   BehaviorSubject,
   Observable,
   Subject,
-  Subscription,
-  timer,
 } from 'rxjs';
 import { filter, take } from 'rxjs/operators';
 
@@ -36,7 +12,7 @@ import { ChatMessage, ConnectionStatus } from '../models/chat-message.model';
 import { PresenceEvent }                 from '../models/presence.model';
 import { environment }                   from '../../environments/environment';
 
-const RC = environment.reconnect;
+const RECONNECT_DELAY_MS = 3000;
 
 @Injectable({ providedIn: 'root' })
 export class ChatService implements OnDestroy {
@@ -74,49 +50,51 @@ export class ChatService implements OnDestroy {
   private typingSub?:      StompSubscription;
   private presenceSub?:    StompSubscription;
   private privateChatSub?: StompSubscription;
-  private retrySub?:       Subscription;
 
   private activeRoomId?:   string;
   private privateRoomId?:  string;
-  private attempts = 0;
+  private connectedAs?:    string;   // the name the open socket was created with
 
   constructor() {
     this.buildClient();
   }
 
   ngOnDestroy(): void {
-    // FIX-M: only fully destroy when the WHOLE service is destroyed (app close)
-    this.cancelRetry();
-    this.leaveRoom();
-    this.leavePrivateChat();
-    if (this.client?.active) {
-      this.client.deactivate();
-    }
+    this.client.deactivate();
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
 
   connect(roomId: string): void {
-    if (roomId === this.activeRoomId && this.isConnected()) return;
-
-    // FIX-M: if the client got deactivated previously, rebuild it before activating
-    if (!this.client || (this.client as any).deactivated === true) {
-      this.buildClient();
-    }
-
-    if (this.isConnected()) {
-      this.leaveRoom();
+    // A different name was chosen since the socket opened: start a new one
+    if (this.client.active && this.connectedAs !== this.userId) {
+      this.reset();
     }
 
     this.activeRoomId = roomId;
-    this.attempts     = 0;
-    this.setStatus('CONNECTING');
 
+    if (this.isConnected()) {
+      // The socket is already open (for example after a video call), so
+      // onConnect will not run again. Subscribe and report CONNECTED here.
+      this.subscribeToRoom(roomId);
+      this.setStatus('CONNECTED');
+      return;
+    }
+
+    this.setStatus('CONNECTING');
     if (!this.client.active) {
       this.client.activate();
-    } else {
-      this.subscribeToRoom(roomId);
     }
+  }
+
+  /** Close the connection and forget all state (used by "Change name"). */
+  reset(): void {
+    const old = this.client;
+    this.activeRoomId = this.privateRoomId = undefined;
+    this.forgetSubscriptions();
+    this.buildClient();
+    old.deactivate();
+    this.setStatus('DISCONNECTED');
   }
 
   sendMessage(roomId: string, content: string): void {
@@ -134,6 +112,7 @@ export class ChatService implements OnDestroy {
     this.publish('/app/chat.send', {
       roomId,
       content: `${userId} joined`,
+      senderId: userId,
       messageType: 'JOIN',
     });
   }
@@ -165,7 +144,6 @@ export class ChatService implements OnDestroy {
    * The old name is kept as an alias for backward compatibility.
    */
   leaveCurrentRoom(): void {
-    this.cancelRetry();
     this.leaveRoom();
     this.leavePrivateChat();
     this.activeRoomId = undefined;
@@ -180,59 +158,57 @@ export class ChatService implements OnDestroy {
   // ── Private helpers ─────────────────────────────────────────────────────────
 
   private buildClient(): void {
-    this.client = new Client({
+    // Callbacks check `client !== this.client` so a replaced client cannot
+    // change the state of the new one.
+    const client: Client = new Client({
       webSocketFactory: () => new (SockJS as any)(environment.wsUrl),
       heartbeatIncoming: 4000,
       heartbeatOutgoing: 4000,
-      reconnectDelay: 0,
+      // STOMP.js retries by itself, so there is only ever one connection
+      reconnectDelay: RECONNECT_DELAY_MS,
 
-      // FIX-1: send the real userId as a STOMP CONNECT header so the backend
-      // PresenceEventListener can identify the user without Spring Security.
-      // Without this, the backend falls back to the random sessionId and the
-      // online list shows session IDs instead of "user-xxxx".
-      connectHeaders: { userId: this.userId },
+      // Send the current userId with every (re)connect so the backend can
+      // identify the user without Spring Security.
+      beforeConnect: () => {
+        this.connectedAs = this.userId;
+        client.connectHeaders = { userId: this.connectedAs };
+      },
 
       onConnect: (_frame: IFrame) => {
+        if (client !== this.client) return;
         console.log('[ChatService] ✅ CONNECTED');
-        this.attempts = 0;
-        this.cancelRetry();
-        this.setStatus('CONNECTED');
+        // Subscribe first, then report CONNECTED, so listeners that send
+        // messages on CONNECTED do not miss the replies.
         if (this.activeRoomId) {
           this.subscribeToRoom(this.activeRoomId);
         }
         if (this.privateRoomId) {
           this.subscribeToPrivateChat(this.privateRoomId);
         }
-      },
-
-      onDisconnect: (_frame: IFrame) => {
-        console.log('[ChatService] 🔌 DISCONNECTED');
-        this.setStatus('DISCONNECTED');
+        this.setStatus('CONNECTED');
       },
 
       onStompError: (frame: IFrame) => {
         console.error('[ChatService] STOMP error:', frame.headers['message']);
-        this.setStatus('ERROR');
-        this.scheduleReconnect();
-      },
-
-      onWebSocketError: (_event: Event) => {
-        console.error('[ChatService] WebSocket error');
-        this.setStatus('ERROR');
-        this.scheduleReconnect();
       },
 
       onWebSocketClose: (_event: CloseEvent) => {
-        if (this.activeRoomId) {
-          console.warn('[ChatService] ⚡ Connection closed unexpectedly');
-          this.scheduleReconnect();
-        }
+        if (client !== this.client) return;
+        // Subscriptions end with the socket
+        this.forgetSubscriptions();
+        this.setStatus(client.active ? 'RECONNECTING' : 'DISCONNECTED');
       },
 
       debug: (msg: string) => {
         if (!environment.production) console.debug('[STOMP]', msg);
       },
     });
+    this.client = client;
+  }
+
+  private forgetSubscriptions(): void {
+    this.roomSub = this.typingSub = this.presenceSub = undefined;
+    this.privateChatSub = this.videoSub = this.videoQueueSub = undefined;
   }
 
   private subscribeToRoom(roomId: string): void {
@@ -277,33 +253,6 @@ export class ChatService implements OnDestroy {
     this.typingSub?.unsubscribe();
     this.presenceSub?.unsubscribe();
     this.roomSub = this.typingSub = this.presenceSub = undefined;
-  }
-
-  private scheduleReconnect(): void {
-    if (this.attempts >= RC.maxAttempts) {
-      console.error(`[ChatService] ❌ Max reconnect attempts reached`);
-      this.setStatus('ERROR');
-      return;
-    }
-
-    const delay = Math.min(
-      RC.initialDelay * Math.pow(RC.backoffFactor, this.attempts),
-      RC.maxDelay
-    );
-
-    this.attempts++;
-    this.setStatus('RECONNECTING');
-    console.warn(`[ChatService] 🔄 Reconnect ${this.attempts}/${RC.maxAttempts} in ${delay}ms`);
-
-    this.retrySub = timer(delay).subscribe(() => {
-      this.buildClient();
-      this.client.activate();
-    });
-  }
-
-  private cancelRetry(): void {
-    this.retrySub?.unsubscribe();
-    this.retrySub = undefined;
   }
 
   private isConnected(): boolean {

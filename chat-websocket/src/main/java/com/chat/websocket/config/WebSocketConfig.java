@@ -34,10 +34,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
         // For user-specific messages (private DMs)
         registry.setUserDestinationPrefix("/user");
+
+        // Deliver to each client in the order sent (MATCH after LEAVE_QUEUE, etc.)
+        registry.setPreservePublishOrder(true);
     }
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
+        // Handle each client's frames in order (SUBSCRIBE before the first SEND)
+        registry.setPreserveReceiveOrder(true);
         registry
             .addEndpoint("/ws-chat")                         // WebSocket handshake URL
             .setAllowedOriginPatterns(allowedOriginPatterns) // FIX-5: wildcard-aware

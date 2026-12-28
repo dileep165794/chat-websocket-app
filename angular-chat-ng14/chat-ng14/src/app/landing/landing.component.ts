@@ -46,6 +46,12 @@ export class LandingComponent implements OnInit {
     }
 
     const name = this.username.trim().toLowerCase().replace(/\s+/g, '_');
+    // The name is used in message addresses, where * ? / have special meanings
+    if (!/^[a-z0-9_]{3,20}$/.test(name)) {
+      this.error = 'Use only letters, numbers and _ (3-20 characters).';
+      this.cdr.markForCheck();
+      return;
+    }
     this.checking = true;
     this.error    = '';
     this.cdr.markForCheck();

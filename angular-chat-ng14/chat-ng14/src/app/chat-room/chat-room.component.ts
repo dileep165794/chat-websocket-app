@@ -20,7 +20,7 @@ import {
 } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { Subject }        from 'rxjs';
-import { debounceTime, filter, take, takeUntil } from 'rxjs/operators';
+import { filter, take, takeUntil, throttleTime } from 'rxjs/operators';
 
 import { ChatService }        from '../services/chat.service';
 import { ChatHistoryService } from '../services/chat-history.service';
@@ -116,13 +116,14 @@ export class ChatRoomComponent implements OnInit, OnDestroy, AfterViewChecked {
     this.historyLoading = true;
     this.historyError   = false;
 
-    this.history.loadHistory(this.roomId, 0, 50).subscribe({
+    this.history.loadHistory(this.roomId, 0, 50).pipe(takeUntil(this.destroy$)).subscribe({
       next: msgs => {
         this.messages       = msgs;
         this.historyLoading = false;
         this.cdr.markForCheck();
 
         setTimeout(() => {
+          if (this.destroy$.isStopped) return;
           this.scrollToBottom();
           this.startWebSocket();
         }, 50);
@@ -226,13 +227,13 @@ export class ChatRoomComponent implements OnInit, OnDestroy, AfterViewChecked {
   /**
    * Set up the debounce pipeline once.
    * typingSubject.next() is called on every keydown in the template.
-   * The pipe waits 400ms of silence, then sends ONE STOMP frame.
-   * Without this, every keystroke at 60 WPM would send ~4 frames/sec.
+   * The first key sends a STOMP frame at once, then at most one per second,
+   * so the indicator shows while the user is still typing.
    */
   private initTypingDebounce(): void {
     this.typingSubject
       .pipe(
-        debounceTime(400),
+        throttleTime(1000),
         takeUntil(this.destroy$),
       )
       .subscribe(() => {

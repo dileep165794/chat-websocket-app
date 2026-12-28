@@ -31,14 +31,9 @@ public class PresenceService {
     // ── Online presence ───────────────────────────────────────────────────────
 
     public void userJoined(String roomId, String userId, String sessionId) {
-        Optional<UserSession> existing = sessionRepo.findByRoomIdAndUserId(roomId, userId);
-        if (existing.isPresent()) {
-            UserSession session = existing.get();
-            session.refresh();
-            sessionRepo.save(session);
-        } else {
-            sessionRepo.save(new UserSession(sessionId, userId, roomId));
-        }
+        // Replace any older entry so it carries the current session id
+        sessionRepo.deleteByRoomIdAndUserId(roomId, userId);
+        sessionRepo.save(new UserSession(sessionId, userId, roomId));
         broadcastOnlineList(roomId);
     }
 
@@ -47,17 +42,22 @@ public class PresenceService {
         broadcastOnlineList(roomId);
     }
 
-    public void userDisconnected(String userId) {
-        List<UserSession> sessions = sessionRepo.findAll()
-            .stream()
-            .filter(s -> userId.equals(s.getUserId()))
-            .collect(Collectors.toList());
-
-        sessionRepo.deleteByUserId(userId);
-        sessions.forEach(s -> broadcastOnlineList(s.getRoomId()));
+    public void sessionClosed(String sessionId) {
+        sessionRepo.findById(sessionId).ifPresent(session -> {
+            sessionRepo.deleteById(sessionId);
+            broadcastOnlineList(session.getRoomId());
+        });
     }
 
-    private void broadcastOnlineList(String roomId) {
+    public void refreshSessions(Set<String> sessionIds) {
+        if (sessionIds.isEmpty()) return;
+        sessionRepo.findAllById(sessionIds).forEach(session -> {
+            session.refresh();
+            sessionRepo.save(session);
+        });
+    }
+
+    public void broadcastOnlineList(String roomId) {
         List<UserSession> sessions = sessionRepo.findByRoomId(roomId);
         Set<String> userIds = sessions.stream()
             .map(UserSession::getUserId)

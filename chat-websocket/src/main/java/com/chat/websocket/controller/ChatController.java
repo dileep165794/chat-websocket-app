@@ -48,6 +48,7 @@ public class ChatController {
     public void handleMessage(@Payload ChatMessage message,
                               SimpMessageHeaderAccessor headers) {
         message.setTimestamp(Instant.now());
+        message.setId(null);   // never let a client overwrite a stored message
 
         // Use senderId from Angular payload if present
         if (message.getSenderId() == null || message.getSenderId().isEmpty()) {
@@ -67,6 +68,10 @@ public class ChatController {
         // Normal chat rooms — persist as before
         ChatMessage saved = repo.save(message);
         presenceService.userSentMessage(saved.getRoomId(), saved.getSenderId());
+        // The newcomer is subscribed by now, so send them the online list
+        if (saved.getMessageType() == MessageType.JOIN) {
+            presenceService.broadcastOnlineList(saved.getRoomId());
+        }
         broker.convertAndSend("/topic/room/" + saved.getRoomId(), saved);
     }
 
@@ -94,17 +99,16 @@ public class ChatController {
             return; // video rooms are ephemeral — nothing to mark
         }
 
-        List<ChatMessage> unread =
-            repo.findByRoomIdAndReadByNotContaining(roomId, userId);
+        // Never mark your own messages — only messages from others
+        String reader = userId;
+        List<ChatMessage> unread = repo.findByRoomIdAndReadByNotContaining(roomId, reader)
+            .stream()
+            .filter(m -> !reader.equals(m.getSenderId()))
+            .toList();
         if (unread.isEmpty()) {
             return;
         }
-        for (ChatMessage m : unread) {
-            // never mark your own messages — only messages from others
-            if (!userId.equals(m.getSenderId())) {
-                m.getReadBy().add(userId);
-            }
-        }
+        unread.forEach(m -> m.getReadBy().add(reader));
         repo.saveAll(unread);
 
         // Notify the room so senders can render read indicators
@@ -128,6 +132,7 @@ public class ChatController {
                 @PathVariable String roomId,
                 @RequestParam(defaultValue = "0")  int page,
                 @RequestParam(defaultValue = "50") int size) {
+            size = Math.min(size, 100);
 
             // FIX-K: video rooms have no history — return an empty page
             // instead of querying MongoDB for documents that never exist.

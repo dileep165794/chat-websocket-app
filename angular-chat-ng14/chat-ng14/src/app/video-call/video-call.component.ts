@@ -60,11 +60,10 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   private matchedAlready      = false;
   private signalingInProgress = false;
   private isLeaving           = false;
+  private destroyed           = false;
 
   private pendingCandidates: string[] = [];
   private remoteDescSet = false;
-
-  private signalsSubscribed   = false;   // FIX-4: prevent double subscription
 
   private localStreamReady!: Promise<void>;
   private localStreamReadyResolve!: () => void;
@@ -94,23 +93,19 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
 
   ngOnInit(): void {
     this.userId = this.chat.userId;
+    this.subscribeToSignals();
+    this.subscribeToPrivateChat();   // FIX-J
     this.chat.connect('video');
 
-    if (this.chat.isConnectedPublic()) {
-      this.chat.subscribeToVideoSignals(this.userId);
-      this.subscribeToSignals();
-      this.subscribeToPrivateChat();   // FIX-J
-      this.joinQueueWhenReady();
-    } else {
-      this.chat.status$
-        .pipe(filter(s => s === 'CONNECTED'), take(1), takeUntil(this.destroy$))
-        .subscribe(() => {
-          this.chat.subscribeToVideoSignals(this.userId);
-          this.subscribeToSignals();
-          this.subscribeToPrivateChat();   // FIX-J
-          this.joinQueueWhenReady();
-        });
-    }
+    // Runs now if already connected, and again after every reconnect
+    this.chat.status$
+      .pipe(filter(s => s === 'CONNECTED'), takeUntil(this.destroy$))
+      .subscribe(() => {
+        this.chat.subscribeToVideoSignals(this.userId);
+        // The server forgets a pairing when a socket drops
+        if (this.state !== 'idle') this.resetCall();
+        this.joinQueueWhenReady();
+      });
   }
 
   ngAfterViewInit(): void {
@@ -118,14 +113,16 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.isLeaving = true;
+    this.destroy$.next();
+    this.destroy$.complete();
     this.chat.publishRaw('/app/video.signal', {
       type: 'LEAVE_QUEUE', fromUserId: this.userId
     });
-    this.chat.leavePrivateChat();   // FIX-J
+    this.chat.unsubscribeFromVideoSignals();
+    this.chat.leaveCurrentRoom();   // also leaves the private chat
     this.hangup();
-    this.destroy$.next();
-    this.destroy$.complete();
   }
 
   // ── Camera ────────────────────────────────────────────────────────────────
@@ -136,14 +133,23 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
       // browsers (especially on Android, iOS Safari, and some Linux setups)
       // skip echo cancellation, which makes your own voice come back through
       // the partner's mic. Forcing these three flags fixes the loopback.
-      this.localStream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl:  true,
-        },
-      });
+      const audio = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl:  true,
+      };
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio });
+        this.camOn = false;
+      }
+      if (this.destroyed) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      this.localStream = stream;
       const el = this.localVideoRef?.nativeElement;
       if (el) {
         // FIX-echo-local: enforce mute on the local preview EVERY time
@@ -177,7 +183,7 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   joinQueue(): void {
-    if (this.isLeaving) return;
+    if (this.isLeaving || this.destroyed) return;
     this.matchedAlready      = false;
     this.signalingInProgress = false;
     this.pendingCandidates   = [];
@@ -194,7 +200,16 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   next(): void {
-    this.isLeaving = true;
+    this.resetCall();
+    // NEXT already puts us back in the queue. Sending JOIN_QUEUE as well
+    // would break up a new match made in the meantime.
+    this.chat.publishRaw('/app/video.signal', {
+      type: 'NEXT', fromUserId: this.userId
+    });
+  }
+
+  /** Drop the current partner and show the waiting screen. */
+  private resetCall(): void {
     this.closePeerConnection();
     this.stopTimer();
     this.chat.leavePrivateChat();   // FIX-J
@@ -208,15 +223,6 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
     this.resetChat();               // FIX-J
     this.state = 'waiting';
     this.cdr.markForCheck();
-
-    this.chat.publishRaw('/app/video.signal', {
-      type: 'NEXT', fromUserId: this.userId
-    });
-
-    setTimeout(() => {
-      this.isLeaving = false;
-      this.joinQueue();
-    }, 600);
   }
 
   endCall(): void {
@@ -302,18 +308,14 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   // ── Signal handling ───────────────────────────────────────────────────────
 
   private subscribeToSignals(): void {
-    if (!this.chat.videoSignal$) return;
-
-    // FIX-4: ngOnInit has two entry paths (already-connected vs wait-for-
-    // connect). If both ran, this stream would be subscribed twice and every
-    // signal handled twice. Guard so it only ever subscribes once.
-    if (this.signalsSubscribed) return;
-    this.signalsSubscribed = true;
-
     this.chat.videoSignal$
       .pipe(takeUntil(this.destroy$))
       .subscribe(async (event: any) => {
         console.log('[Video] Signal:', event.type, event);
+
+        // Ignore late signals from a partner we have already left
+        const fromPartnerOnly = ['OFFER', 'ANSWER', 'ICE', 'MEDIA_STATE', 'LEAVE_QUEUE'];
+        if (fromPartnerOnly.includes(event.type) && event.fromUserId !== this.partnerId) return;
 
         switch (event.type) {
 
@@ -332,7 +334,9 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
             this.cdr.markForCheck();
             await this.setupPeerConnection();
             if (this.isCaller) {
-              setTimeout(() => this.createOffer(), 400);
+              setTimeout(() => {
+                if (this.partnerId === event.fromUserId) this.createOffer();
+              }, 400);
             }
             break;
 
@@ -368,27 +372,8 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
             break;
 
           case 'LEAVE_QUEUE':
-            if (this.isLeaving || this.state === 'waiting') return;
-            this.closePeerConnection();
-            this.stopTimer();
-            this.chat.leavePrivateChat();   // FIX-J
-            this.partnerId           = '';
-            this.matchedAlready      = false;
-            this.signalingInProgress = false;
-            this.pendingCandidates   = [];
-            this.remoteDescSet       = false;
-            this.partnerCamOn        = true;
-            this.partnerMicOn        = true;
-            this.resetChat();               // FIX-J
-            this.state = 'waiting';
-            this.cdr.markForCheck();
-            // FIX-7: longer delay (2.5s instead of 1s) so the partner's NEXT
-            // event and our auto-rejoin don't ping-pong instantly. With the
-            // server-side cooldown of 30s, a new third user can claim the slot
-            // before we re-queue and get re-paired with the same person.
-            setTimeout(() => {
-              if (!this.isLeaving) this.joinQueue();
-            }, 2500);
+            // The server has already put us back in its queue
+            this.resetCall();
             break;
 
           case 'QUEUE_UPDATE':
@@ -397,28 +382,9 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
             break;
 
           case 'SERVER_RESET':
-            // FIX-3: the backend restarted and lost all queue/pair state.
-            // Tear down any active call and re-join the queue cleanly so we
-            // don't hang forever in 'connecting' against a partner the server
-            // no longer knows about.
-            console.warn('[Video] SERVER_RESET received — rebuilding queue state');
-            if (this.isLeaving) break;
-            this.closePeerConnection();
-            this.stopTimer();
-            this.chat.leavePrivateChat();
-            this.partnerId           = '';
-            this.matchedAlready      = false;
-            this.signalingInProgress = false;
-            this.pendingCandidates   = [];
-            this.remoteDescSet       = false;
-            this.partnerCamOn        = true;
-            this.partnerMicOn        = true;
-            this.resetChat();
-            this.state = 'waiting';
-            this.cdr.markForCheck();
-            setTimeout(() => {
-              if (!this.isLeaving) this.joinQueue();
-            }, 800);
+            // The backend restarted and lost all queue/pair state
+            this.resetCall();
+            this.joinQueue();
             break;
         }
       });
@@ -440,16 +406,14 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
       remoteEl.srcObject = this.remoteStream;
     }
 
-    if (this.localStream && this.localStream.getTracks().length > 0) {
-      this.localStream.getTracks().forEach(track =>
-        this.peerConnection!.addTrack(track, this.localStream!)
-      );
-      console.log('[Video] Added', this.localStream.getTracks().length, 'local tracks');
-    } else {
-      this.peerConnection.addTransceiver('video', { direction: 'recvonly' });
-      this.peerConnection.addTransceiver('audio', { direction: 'recvonly' });
-      console.log('[Video] No local stream — added recvonly transceivers');
-    }
+    const tracks = this.localStream?.getTracks() ?? [];
+    tracks.forEach(track => this.peerConnection!.addTrack(track, this.localStream!));
+    // Still receive whatever we cannot send (no camera or no microphone)
+    (['video', 'audio'] as const).forEach(kind => {
+      if (!tracks.some(t => t.kind === kind)) {
+        this.peerConnection!.addTransceiver(kind, { direction: 'recvonly' });
+      }
+    });
 
     this.peerConnection.ontrack = (ev) => {
       console.log('[WebRTC] ontrack fired, kind:', ev.track.kind);
@@ -588,12 +552,14 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   // ── Controls ──────────────────────────────────────────────────────────────
 
   toggleMic(): void {
+    if (!this.localStream?.getAudioTracks().length) return;
     this.micOn = !this.micOn;
     this.localStream?.getAudioTracks().forEach(t => t.enabled = this.micOn);
     this.sendMediaState();
   }
 
   toggleCam(): void {
+    if (!this.localStream?.getVideoTracks().length) return;
     this.camOn = !this.camOn;
     this.localStream?.getVideoTracks().forEach(t => t.enabled = this.camOn);
     this.sendMediaState();
@@ -629,6 +595,11 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   private stopTimer(): void {
     if (this.timer) { clearInterval(this.timer); this.timer = undefined; }
     this.callDuration = 0;
+  }
+
+  /** The server counts everyone waiting, including this user. */
+  get othersWaiting(): number {
+    return Math.max(0, this.queueSize - 1);
   }
 
   get durationLabel(): string {

@@ -36,7 +36,7 @@
     <div class="overlay" *ngIf="state === 'waiting'">
       <div class="waiting-pulse"></div>
       <p class="overlay-title">Looking for someone to chat with…</p>
-      <p class="overlay-sub">{{ queueSize }} {{ queueSize === 1 ? 'stranger' : 'strangers' }} online</p>
+      <p class="overlay-sub">{{ othersWaiting }} {{ othersWaiting === 1 ? 'other person' : 'other people' }} waiting</p>
       <button class="btn-cancel" (click)="endCall()">Cancel</button>
     </div>
 

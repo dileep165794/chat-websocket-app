@@ -2,9 +2,15 @@ package com.chat.websocket.service;
 
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import org.springframework.web.socket.messaging.SessionSubscribeEvent;
+import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class PresenceEventListener {
@@ -19,6 +25,10 @@ public class PresenceEventListener {
 		this.presenceService = presenceService;
 		this.videoQueueService = videoQueueService;
 	}
+    // Open sessions, and which room each room subscription belongs to
+    private final Set<String> liveSessions = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> roomSubscriptions = new ConcurrentHashMap<>();
+
     /**
      * Fires when Angular client sends SUBSCRIBE frame.
      * Writes a UserSession document to MongoDB and broadcasts online list.
@@ -35,17 +45,38 @@ public class PresenceEventListener {
         // showed session IDs instead of real user IDs.
         String userId = resolveUserId(headers, sessionId);
 
-        // Only react to room topic subscriptions, not typing/presence channels
+        // Only react to room topic subscriptions, not typing/presence channels.
+        // Private video-call rooms ("video-...") have no online list.
         if (destination != null
-                && destination.contains("/topic/room/")
-                && !destination.contains("/typing")
-                && !destination.contains("/presence")) {
+                && destination.startsWith("/topic/room/")
+                && !destination.startsWith("/topic/room/video-")
+                && !destination.endsWith("/typing")
+                && !destination.endsWith("/presence")) {
 
             String roomId = extractRoomId(destination);
             if (roomId != null) {
+                liveSessions.add(sessionId);
+                roomSubscriptions.put(sessionId + "|" + headers.getSubscriptionId(), roomId);
                 presenceService.userJoined(roomId, userId, sessionId);
             }
         }
+    }
+
+    /** Leaving a room keeps the socket open, so update the online list here. */
+    @EventListener
+    public void onUnsubscribe(SessionUnsubscribeEvent event) {
+        StompHeaderAccessor headers = StompHeaderAccessor.wrap(event.getMessage());
+        String sessionId = headers.getSessionId();
+        String roomId = roomSubscriptions.remove(sessionId + "|" + headers.getSubscriptionId());
+        if (roomId != null) {
+            presenceService.userLeft(roomId, resolveUserId(headers, sessionId));
+        }
+    }
+
+    /** Keep connected users from expiring out of the online list. */
+    @Scheduled(fixedDelay = 10_000)
+    public void keepSessionsAlive() {
+        presenceService.refreshSessions(liveSessions);
     }
 
     /**
@@ -74,17 +105,20 @@ public class PresenceEventListener {
 
     /**
      * Fires on WebSocket close — tab closed, network drop, explicit disconnect.
-     * Deletes all UserSession documents for this user from MongoDB.
-     * Even if this fires late or is missed, the TTL index cleans up within 30s.
+     * Removes this connection's UserSession and leaves the video queue.
+     * If it is missed, the TTL index removes the session once refreshing stops.
      */
     @EventListener
     public void onDisconnect(SessionDisconnectEvent event) {
         StompHeaderAccessor headers = StompHeaderAccessor.wrap(event.getMessage());
-        // FIX-1: resolve the real userId the same way as onSubscribe so the
-        // correct UserSession documents get deleted.
-        String userId = resolveUserId(headers, headers.getSessionId());
+        String sessionId = headers.getSessionId();
+        // FIX-1: resolve the real userId the same way as onSubscribe
+        String userId = resolveUserId(headers, sessionId);
 
-        presenceService.userDisconnected(userId);
+        liveSessions.remove(sessionId);
+        roomSubscriptions.keySet().removeIf(key -> key.startsWith(sessionId + "|"));
+
+        presenceService.sessionClosed(sessionId);
         videoQueueService.disconnectUser(userId);
     }
 
