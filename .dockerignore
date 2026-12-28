@@ -1,0 +1,11 @@
+# Send only the two source folders to Docker
+*
+!angular-chat-ng14/chat-ng14
+!chat-websocket
+
+# Never send installed packages or build output
+**/node_modules
+**/.angular
+**/dist
+**/target
+chat-websocket/src/main/resources/static

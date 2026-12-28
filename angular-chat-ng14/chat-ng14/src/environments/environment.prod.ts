@@ -1,9 +1,9 @@
 export const environment = {
   production: true,
 
-  // ← Replace with your real production WebSocket URL before deploying
-  wsUrl:  'https://your-api.example.com/ws-chat',
-  apiUrl: 'https://your-api.example.com/api',
+  // Relative paths: Spring Boot serves this app, so API and WebSocket are on the same address
+  wsUrl:  '/ws-chat',
+  apiUrl: '/api',
 
   reconnect: {
     maxAttempts:   10,
