@@ -18,6 +18,7 @@ import { Subject } from 'rxjs';
 import { filter, take, takeUntil } from 'rxjs/operators';
 import { ChatService } from '../services/chat.service';
 import { ChatMessage } from '../models/chat-message.model';
+import { environment } from '../../environments/environment';
 
 type CallState = 'idle' | 'waiting' | 'connecting' | 'connected' | 'ended';
 
@@ -68,15 +69,14 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   private localStreamReady!: Promise<void>;
   private localStreamReadyResolve!: () => void;
 
-  private readonly ICE_SERVERS = {
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'turn:openrelay.metered.ca:80',  username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
-    ]
-  };
+  // STUN only until the server's list (with TURN, if configured) has loaded
+  private iceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+  private iceServersReady: Promise<void> = Promise.resolve();
+
+  // "connected" means the two users are paired; these describe the video link
+  videoLinked = false;
+  videoFailed = false;
+  private linkTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private chat:   ChatService,
@@ -93,6 +93,7 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
 
   ngOnInit(): void {
     this.userId = this.chat.userId;
+    this.iceServersReady = this.loadIceServers();
     this.subscribeToSignals();
     this.subscribeToPrivateChat();   // FIX-J
     this.chat.connect('video');
@@ -177,8 +178,22 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
 
   // ── Queue ─────────────────────────────────────────────────────────────────
 
+  private async loadIceServers(): Promise<void> {
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), 5000);
+    try {
+      const res = await fetch(`${environment.apiUrl}/ice-servers`, { signal: abort.signal });
+      if (res.ok) this.iceServers = await res.json();
+    } catch (e) {
+      console.warn('[Video] Could not load ICE servers, using STUN only', e);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   private async joinQueueWhenReady(): Promise<void> {
     await this.localStreamReady;
+    await this.iceServersReady;
     this.joinQueue();
   }
 
@@ -398,7 +413,11 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
     this.closePeerConnection();
     this.remoteDescSet     = false;
     this.pendingCandidates = [];
-    this.peerConnection = new RTCPeerConnection(this.ICE_SERVERS);
+    this.peerConnection = new RTCPeerConnection({ iceServers: this.iceServers });
+    // Some failures never report "failed", so give up waiting after 20 s
+    this.linkTimer = setTimeout(() => {
+      if (!this.videoLinked) { this.videoFailed = true; this.cdr.markForCheck(); }
+    }, 20000);
 
     this.remoteStream = new MediaStream();
     const remoteEl = this.remoteVideoRef?.nativeElement;
@@ -433,7 +452,7 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
             el.play().catch(err => console.warn('[Video] remote play() blocked:', err));
           }
         }
-        this.markConnected();
+        this.markConnected();   // paired; the picture may still be on its way
       });
     };
 
@@ -451,15 +470,17 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
     this.peerConnection.onconnectionstatechange = () => {
       const s = this.peerConnection?.connectionState;
       console.log('[WebRTC] connectionState:', s);
-      if (s === 'connected') this.zone.run(() => this.markConnected());
-    };
-
-    this.peerConnection.oniceconnectionstatechange = () => {
-      const s = this.peerConnection?.iceConnectionState;
-      console.log('[WebRTC] iceConnectionState:', s);
-      if (s === 'connected' || s === 'completed') {
-        this.zone.run(() => this.markConnected());
-      }
+      this.zone.run(() => {
+        if (s === 'connected') {
+          this.videoLinked = true;
+          this.videoFailed = false;
+          this.markConnected();
+        } else if (s === 'failed') {
+          this.videoLinked = false;
+          this.videoFailed = true;
+        }
+        this.cdr.markForCheck();
+      });
     };
   }
 
@@ -568,6 +589,9 @@ export class VideoCallComponent implements OnInit, OnDestroy, AfterViewInit {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   private closePeerConnection(): void {
+    clearTimeout(this.linkTimer!);
+    this.videoLinked = false;
+    this.videoFailed = false;
     this.peerConnection?.close();
     this.peerConnection = undefined;
     this.remoteStream   = undefined;

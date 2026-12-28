@@ -553,3 +553,7 @@
     font-size: 18px;
   }
 }
+// Below the controls, so Next, chat and End stay usable
+.overlay.link-overlay {
+  z-index: 10;
+}

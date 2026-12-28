@@ -47,6 +47,14 @@
       <p class="overlay-sub">{{ partnerId }}</p>
     </div>
 
+    <!-- Paired, but no video link (yet). Text chat still works. -->
+    <div class="overlay link-overlay" *ngIf="state === 'connected' && !videoLinked">
+      <p class="overlay-title">{{ videoFailed ? 'Video could not connect' : 'Connecting video…' }}</p>
+      <p class="overlay-sub" *ngIf="videoFailed">
+        Your two networks block a direct link. You can still use text chat, or press Next.
+      </p>
+    </div>
+
     <!-- Idle / ended -->
     <div class="overlay" *ngIf="state === 'idle' || state === 'ended'">
       <p class="overlay-title">{{ state === 'ended' ? 'Conversation ended' : 'Starting camera…' }}</p>
